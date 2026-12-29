@@ -13,3 +13,5 @@ boto3>=1.35.0          # BedrockGenerator / BedrockProvider — Amazon Bedrock C
 # Imported lazily, so only needed if you instantiate HuggingFaceGenerator.
 transformers>=4.40.0
 torch>=2.2.0
+grpcio==1.83.1
+protobuf==4.25.9

@@ -8,6 +8,7 @@ used:
   * `MistralGenerator`     — a hosted model via the Mistral SDK.
   * `BedrockGenerator`     — any Amazon Bedrock model via boto3's Converse API.
   * `HuggingFaceGenerator` — a model loaded locally from the Hugging Face Hub.
+  * `GatewayGenerator`     — a model behind the gateway, over SPIRE mTLS.
   * `OpenAIGenerator`      — any OpenAI-compatible endpoint (OpenAI, vLLM, Ollama,
                              LM Studio, or any custom-deployed model).
 
@@ -200,6 +201,52 @@ class OpenAIGenerator(Generator):
             **self.params,
         )
         return (response.choices[0].message.content or "").strip()
+
+
+class GatewayGenerator(Generator):
+    """Generation through the model gateway; the pod's SPIFFE identity replaces an API key."""
+
+    def __init__(
+        self,
+        model: str,
+        *,
+        session: Any,
+        max_tokens: int = 4096,
+        temperature: float = 0.7,
+        system: str | None = None,
+        timeout: int = 300,
+        **params: Any,
+    ) -> None:
+        self.name = model
+        self.model = model
+        self.max_tokens = max_tokens
+        self.temperature = temperature
+        self.system = system
+        self.timeout = timeout
+        self.params = params
+        self._session = session
+
+    def complete(self, prompt: str) -> str:
+        from inference.gateway import GATEWAY_URL
+
+        messages = []
+        if self.system is not None:
+            messages.append({"role": "system", "content": self.system})
+        messages.append({"role": "user", "content": prompt})
+
+        resp = self._session.post(
+            f"{GATEWAY_URL}/v1/chat/completions",
+            json={
+                "model": self.model,
+                "messages": messages,
+                "max_tokens": self.max_tokens,
+                "temperature": self.temperature,
+                **self.params,
+            },
+            timeout=self.timeout,
+        )
+        resp.raise_for_status()
+        return (resp.json()["choices"][0]["message"].get("content") or "").strip()
 
 
 class BedrockGenerator(Generator):

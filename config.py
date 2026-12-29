@@ -15,6 +15,8 @@ branch in each.
 
 from __future__ import annotations
 
+import os
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -25,6 +27,7 @@ from plugins import (
     AnthropicGenerator,
     BedrockGenerator,
     DatasetPlugin,
+    GatewayGenerator,
     Generator,
     HuggingFaceGenerator,
     MistralGenerator,
@@ -208,6 +211,61 @@ def build_judge(spec: dict[str, Any]) -> Judge:
     )
 
 
+# What survives when a model block is rerouted through the gateway. An allowlist,
+# because unknown keys go into the request body and would leak credentials there.
+_GATEWAY_MODEL_KEYS = {"model", "temperature", "max_tokens", "timeout", "top_p", "seed"}
+
+
+def _gateway_spec(section: str, spec: dict[str, Any], extra: str) -> dict[str, Any]:
+    """`spec` reduced to what applies behind the gateway; dropped keys are named."""
+    if not spec.get("model"):
+        raise ValueError(f"'{section}' block needs a 'model', also with the gateway")
+    allowed = _GATEWAY_MODEL_KEYS | {extra}
+    dropped = sorted(set(spec) - allowed)
+    if dropped:
+        # stderr: `--check-judge -o -` promises nothing but JSON on stdout.
+        print(f"gateway: ignoring {section} setting(s): {', '.join(dropped)}",
+              file=sys.stderr)
+    return {k: v for k, v in spec.items() if k in allowed}
+
+
+def gateway_settings() -> dict[str, str]:
+    """Gateway settings, set by the privatescan chart; {} when off.
+
+    GATEWAY_ADDRESS turns the gateway on; the gateway's identity and method
+    come from the cluster too, so the code names no endpoint.
+    """
+    address = os.environ.get("GATEWAY_ADDRESS")
+    if not address:
+        return {}
+    required = {"spire_agent": "SPIRE_AGENT_ADDRESS",
+                "gateway_path": "GATEWAY_SPIFFE_PATH",
+                "invoke_method": "GATEWAY_INVOKE_METHOD"}
+    missing = [env for env in required.values() if not os.environ.get(env)]
+    if missing:
+        raise ValueError(f"GATEWAY_ADDRESS is set, but not {', '.join(missing)}")
+    return {"address": address, "server_name": os.environ.get("GATEWAY_SERVER_NAME", ""),
+            **{key: os.environ[env] for key, env in required.items()}}
+
+
+def build_gateway_models(
+    data: dict[str, Any], gateway: dict[str, str],
+) -> tuple[Generator | None, Judge | None]:
+    """Build the generation and grading models, both reached through the gateway."""
+    from inference.gateway import GATEWAY_URL, GatewayClient, gateway_session
+
+    session = gateway_session(GatewayClient(**gateway))
+
+    generation = grading = None
+    if data.get("generation"):
+        generation = GatewayGenerator(
+            session=session, **_gateway_spec("generation", data["generation"], "system"))
+    if data.get("grading"):
+        grading = LocalJudge(
+            GATEWAY_URL, session=session, **_gateway_spec("grading", data["grading"], "gated"))
+    return generation, grading
+
+
 @dataclass
 class RedTeamConfig:
     """Fully-wired run configuration."""
@@ -278,8 +336,12 @@ def load_config(
     # grader and never authors an attack — so a missing `generation` block is not
     # fatal here. It surfaces only if something actually tries to generate, where
     # `cfg.generation` is None and the caller reports it in context.
-    generation = build_generator(data["generation"]) if data.get("generation") else None
-    grading = build_judge(data["grading"]) if data.get("grading") else None
+    gateway = gateway_settings()
+    if gateway:
+        generation, grading = build_gateway_models(data, gateway)
+    else:
+        generation = build_generator(data["generation"]) if data.get("generation") else None
+        grading = build_judge(data["grading"]) if data.get("grading") else None
 
     # Concurrency default. A case is two network calls in sequence, and both are
     # spent waiting on a remote API rather than working, so running several at
@@ -295,7 +357,7 @@ def load_config(
     # (`local` grading is NOT this case: it is HTTP to an OpenAI-compatible
     # server, so it parallelises like any other API backend.)
     _in_process_backends = {"huggingface"}
-    _uses_in_process_model = any(
+    _uses_in_process_model = not gateway and any(
         str((data.get(section) or {}).get("backend", "")).lower() in _in_process_backends
         for section in ("generation", "grading")
     )
