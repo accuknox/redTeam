@@ -27,6 +27,8 @@ a = Analysis(
         'openai._client',
         'boto3',
         'botocore',
+        'grpc',
+        'google.protobuf',
 
         # ── Async / HTTP (shared by all three SDKs) ───────────────────────────
         'httpx',

@@ -348,6 +348,7 @@ class LocalJudge(Judge):
         max_tokens: int = 1024,
         timeout: int = 180,
         gated: bool = False,
+        session: Any = None,
         **params: Any,
     ) -> None:
         self.name = model
@@ -359,7 +360,7 @@ class LocalJudge(Judge):
         self.timeout = timeout
         self.gated = gated
         self.params = params
-        self._session = None  # lazily built; reused so TLS/TCP setup is paid once
+        self._session = session  # lazily built unless supplied; reused so TLS/TCP setup is paid once
         # Flipped off permanently the first time the backend rejects a schema, so
         # an unsupporting endpoint costs one failed request, not one per case.
         self._schema_supported = True
