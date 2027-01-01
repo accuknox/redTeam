@@ -39,8 +39,7 @@ def _build_messages() -> dict[str, Any]:
     fdp = descriptor_pb2.FileDescriptorProto(
         name="gateway.proto", package="gateway", syntax="proto3")
     for name, fields in {
-        "InvokeRequest": [("tenant_id", f.TYPE_INT64), ("method", f.TYPE_STRING),
-                          ("path", f.TYPE_STRING), ("body", f.TYPE_BYTES)],
+        "InvokeRequest": [("tenant_id", f.TYPE_INT64), ("body", f.TYPE_BYTES)],
         "InvokeResponse": [("status", f.TYPE_INT32), ("content_type", f.TYPE_STRING),
                            ("body", f.TYPE_BYTES)],
     }.items():
@@ -107,8 +106,8 @@ class GatewayClient:
                     response_deserializer=_MESSAGES["InvokeResponse"].FromString)
             return self._invoke
 
-    def invoke(self, method: str, path: str, body: bytes, timeout: float) -> Any:
-        """Send one HTTP request to the model; returns status, content_type, body.
+    def invoke(self, body: bytes, timeout: float) -> Any:
+        """Send one chat completions request to the model; returns status, content_type, body.
 
         Retried only while the gateway cannot be reached: Invoke is paid and not
         idempotent, so a call the gateway may have received is never resent.
@@ -116,8 +115,7 @@ class GatewayClient:
         import grpc
 
         call = self._connect()
-        request = _MESSAGES["InvokeRequest"](
-            tenant_id=self._tenant_id, method=method, path=path, body=body)
+        request = _MESSAGES["InvokeRequest"](tenant_id=self._tenant_id, body=body)
         try:
             return spiffe.retry(lambda: call(request, timeout=timeout),
                                 self._channel.unreachable, seconds=_RETRY_SECONDS)
@@ -132,7 +130,7 @@ class GatewayClient:
 
 
 class _GatewayAdapter(BaseAdapter):
-    """`requests` transport through the gateway. Only method, path and body are
+    """`requests` transport through the gateway. Only the body is
     sent, so headers (and any API key set by mistake) never leave the pod."""
 
     def __init__(self, client: GatewayClient) -> None:
@@ -143,8 +141,7 @@ class _GatewayAdapter(BaseAdapter):
         if isinstance(timeout, tuple):
             timeout = timeout[1]
         body = request.body or b""
-        reply = self.client.invoke(request.method, request.path_url,
-                                   body.encode() if isinstance(body, str) else body,
+        reply = self.client.invoke(body.encode() if isinstance(body, str) else body,
                                    timeout or 300)
         response = requests.Response()
         response.status_code = reply.status
