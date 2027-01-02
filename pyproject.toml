@@ -36,6 +36,7 @@ openai       = ["openai>=1.0.0"]
 bedrock      = ["boto3>=1.35.0"]
 huggingface  = ["transformers>=4.40.0", "torch>=2.2.0"]
 all          = ["anthropic>=0.109.2", "mistralai>=1.0.0", "openai>=1.0.0", "boto3>=1.35.0"]
+gateway      = ["k-spiffe @ git+https://github.com/accuknox/py-spiffe.git@47d9d16c0c5357bde55701622188fd7bb8d05090"]
 ui           = [
     "fastapi>=0.111.0",
     "uvicorn[standard]>=0.29.0",
